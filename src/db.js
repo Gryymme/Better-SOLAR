@@ -5,7 +5,16 @@ function db(){return opened??=new Promise((resolve,reject)=>{const r=indexedDB.o
 async function run(store,mode,fn){const d=await db();return new Promise((resolve,reject)=>{const tx=d.transaction(store,mode),req=fn(tx.objectStore(store));let result;req.onsuccess=()=>result=req.result;tx.oncomplete=()=>resolve(result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Local database write aborted'));});}
 export const getMeta=key=>run('meta','readonly',s=>s.get(key));
 export const setMeta=(key,value)=>run('meta','readwrite',s=>s.put(value,key));
-export async function allRecords(){const owner=await getMeta('activeOwner');const list=await run('records','readonly',s=>s.getAll());return list.filter(r=>owner?r.owner===owner:!r.owner);}
+export async function allRecords(){
+ const database=await db();
+ return new Promise((resolve,reject)=>{
+  const tx=database.transaction(['meta','records'],'readonly');
+  const owner=tx.objectStore('meta').get('activeOwner');
+  const records=tx.objectStore('records').getAll();
+  tx.oncomplete=()=>resolve(records.result.filter(record=>owner.result?record.owner===owner.result:!record.owner));
+  tx.onabort=()=>reject(tx.error||Error('Local records could not be read.'));
+ });
+}
 export const getRecord=id=>run('records','readonly',s=>s.get(id));
 export async function saveRecord(record){if(!CATEGORIES.includes(record.category))throw new Error('Unknown data category');return run('records','readwrite',s=>s.put(record));}
 export const recordId=(category,term='',year='',owner='')=>`${owner}|${category}|${term}|${year}`;

@@ -118,6 +118,7 @@
  if(fees.some(f=>!f.value))throw Error('Assessment fee values are still loading. Retry once SOLAR finishes loading this term.');
  const {summary,rawSummary}=assessmentSummary(table,candidates);
  if(!summary['Student Number'])throw Error('SAF student number could not be mapped (Student # / Student Number).');
+ if(!summary['Enrollment Status'])throw Error('SAF enrollment status is missing. Previous data was kept.');
  data={summary,rawSummary,courses,fees,tableNotes:courses.tableNotes,totalCredits:courses.reduce((sum,c)=>sum+(Number(c.credits)||0),0),empty:!courses.length&&!fees.length};
  }else throw Error('Unknown category');
  return {data,discovery:meta};

@@ -4,7 +4,7 @@ import {extension as chrome,mobileBrowser,launchApplication,extensionSender} fro
 import {navigateSolar} from './solar-navigation.js';
 import {injectParser,pageCall,documentInfo} from './solar-transport.js';
 import {getMeta,setMeta,saveSuccess,markFailure,clearAllData} from './db.js';
-import {termKey} from './core.js';
+import {clean,termKey} from './core.js';
 const ORIGIN='https://solar.feualabang.edu.ph';
 const AREAS=[['User Profile','/user/profile'],['Curriculum','/program/curriculum'],['Course Offerings','/course/offerings'],['Assessment','/student/saf'],['Grades','/student/grades'],['Enrollment Reminders','/enrollment/reminders']];
 let pumping=false,deleting=false,activePump=null,commandQueue=Promise.resolve();
@@ -49,7 +49,7 @@ async function handle(job,t){checkCollection();if(t.category!=='User Profile'&&!
  if(t.selection&&Object.keys(t.selection).length)await choose(browserTab.id,t.selection);
  let out,lastError;const deadline=Date.now()+(t.category==='Assessment'?20000:8000);while(Date.now()<deadline){checkCollection();try{out=await call(browserTab.id,t.category==='Enrollment Reminders'?'reminders':'scan',[t.category]);break;}catch(error){lastError=error;if(/session expired/.test(error.message))throw error;await pause(400);}}if(!out)throw lastError||Error('SOLAR data did not become available.');if(out.coverage?.complete!==true)throw Error('The full SOLAR dataset could not be verified. Previous records were kept.');learn(job,out.discovery);if(t.category==='Account Balance Summary'&&!new URL(out.discovery.url).pathname.replace(/\/$/,'').endsWith('/'+t.term+'-'+t.year))throw Error('Balance response URL does not match the requested term/year. No data was replaced.');if(t.category==='User Profile'){job.owner=out.data.values['Student Number'];t.owner=job.owner;await setMeta('activeOwner',job.owner);}
  // Summary term/year must agree with requested context if the portal supplies it.
- if(t.category==='Assessment'&&out.data.summary){const s=out.data.summary,term=s.Term?.match(/\d+/)?.[0],year=s['School Year']?.replace(/\D/g,'');if((term&&term!==t.term)||(year&&year!==t.year))throw Error('SAF response term/year does not match the submitted selection. No data was replaced.');}
+ if(t.category==='Assessment'){const s=out.data.summary,term=s?.Term?.match(/\d+/)?.[0],year=s?.['School Year']?.replace(/\D/g,'');if(!clean(s?.['Enrollment Status'])||clean(s?.['Student Number'])!==clean(t.owner))throw Error('SAF enrollment status or student identity could not be verified. Previous data was kept.');if((term&&Number(term)!==Number(t.term))||(year&&year!==t.year))throw Error('SAF response term/year does not match the submitted selection. No data was replaced.');}
  checkCollection();const source=new URL(out.discovery.url);await saveSuccess(t,out.data,source.origin+source.pathname,out.coverage);
 }
 function pump(){if(activePump||deleting)return activePump;activePump=runPump().finally(()=>{activePump=null;});return activePump;}
