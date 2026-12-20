@@ -238,33 +238,116 @@
  return {token,before:performance.timeOrigin,documentToken:globalThis.__betterSolarDocumentToken};
  }
  function submitted(state,selection){guard();const selected=Object.entries(selection).every(([id,value])=>(document.getElementById(id)||document.querySelector(`select[name="${CSS.escape(id)}"]`))?.value===value);const marker=globalThis.__betterSolarSubmit;const fresh=performance.timeOrigin!==state.before||!!(state.documentToken&&globalThis.__betterSolarDocumentToken&&state.documentToken!==globalThis.__betterSolarDocumentToken);return {ready:!!(document.readyState==='complete'&&selected&&(fresh||(marker?.token===state.token&&marker?.changed&&Date.now()-marker.lastChanged>=600))),error:marker?.error||'',fresh,selected,url:location.href};}
+ function srcsetURLs(value){
+   // The URL token may contain commas (for example, in a data URL).
+   const urls=[];
+   for(let rest=(value||'').trim();rest;){
+     const token=rest.match(/^[^\t\n\f\r ]+/)[0];
+     urls.push(token.replace(/,+$/,''));
+     rest=rest.slice(token.length);
+     if(!token.endsWith(',')){
+       const comma=rest.indexOf(',');
+       if(comma<0)break;
+       rest=rest.slice(comma+1);
+     }
+     rest=rest.replace(/^[,\s]+/,'');
+   }
+   return urls;
+ }
+
  function reminderImages(){
    guard();
-   for(const element of document.querySelectorAll('img[src]')){
-     let excluded=false;for(let parent=element;parent;parent=parent.parentElement){if(['NAV','HEADER','FOOTER'].includes(parent.tagName)||parent.hidden||parent.getAttribute?.('aria-hidden')==='true'||/display\s*:\s*none|visibility\s*:\s*hidden/i.test(parent.getAttribute?.('style')||''))excluded=true;}
-     if(excluded)continue;
-     let url;try{url=new URL(element.getAttribute('src'),location.href);}catch{continue;}
-     if(url.origin!==location.origin||url.protocol!=='https:'||!/^\/images\/OSES_\d+T\d{4}_ALAB\.png$/i.test(url.pathname))continue;
-     return [{url:url.href,alt:element.getAttribute('alt')||'Enrollment reminders'}];
-   }
-   throw Error('The term-specific OSES enrollment reminders PNG image is missing. Sign in to SOLAR and retry collection.');
+   return [...document.querySelectorAll('img')].filter(image=>!image.closest('aside.main-sidebar')).map((image,index)=>{
+     const picture=image.parentElement?.matches('picture')?image.parentElement:null;
+     const sources=[...(picture?.querySelectorAll('source')||[])].filter(source=>!source.media||matchMedia(source.media).matches);
+     const lazySet=element=>srcsetURLs(element.getAttribute('data-srcset')||element.getAttribute('data-lazy-srcset'));
+     const deferred=[...sources.flatMap(lazySet),...lazySet(image),image.getAttribute('data-src'),image.getAttribute('data-lazy-src'),image.getAttribute('data-original')];
+     const candidates=deferred.some(Boolean)?deferred:[
+       image.currentSrc,...sources.flatMap(source=>srcsetURLs(source.getAttribute('srcset'))),
+       ...srcsetURLs(image.getAttribute('srcset')),image.getAttribute('src')
+     ];
+     const urls=[...new Set(candidates.filter(value=>value?.trim()).map(value=>{
+       try{return new URL(value,location.href).href;}catch{return value;}
+     }))];
+     const alt=image.getAttribute('alt')?.trim()||image.getAttribute('title')?.trim()||'Enrollment reminder '+(index+1);
+     return {urls,alt};
+   }).filter(source=>source.urls.length);
  }
 
  const timeoutSignal=ms=>{if(typeof globalThis.AbortSignal?.timeout==='function')return AbortSignal.timeout(ms);const controller=new AbortController();setTimeout(()=>controller.abort(Error('Request timed out.')),ms);return controller.signal;};
- async function reminders(){
-   const discovery=discover(),images=[];let total=0;
-   // Fetch within the signed-in SOLAR tab, so protected image requests use its session.
-   for(const source of reminderImages()){
-     const response=await fetch(source.url,{credentials:'include',redirect:'error',cache:'no-cache',signal:timeoutSignal(25000)});
-     if(!response.ok)throw Error(`Enrollment reminders image returned HTTP ${response.status}.`);
-     if(Number(response.headers.get('content-length'))>8000000)throw Error('Enrollment reminders image is too large (maximum 8 MB).');
-     const bytes=new Uint8Array(await response.arrayBuffer());total+=bytes.length;
-     if(bytes.length>8000000||total>12000000)throw Error('Enrollment reminders images exceed the local collection size limit.');
-     if(![137,80,78,71,13,10,26,10].every((value,index)=>bytes[index]===value))throw Error('Enrollment reminders did not return a PNG image. Your SOLAR session may have expired.');
-     let binary='';for(let index=0;index<bytes.length;index+=16384)binary+=String.fromCharCode(...bytes.subarray(index,index+16384));
-     images.push({sourceUrl:source.url,alt:source.alt,dataUrl:'data:image/png;base64,'+btoa(binary)});
+ const imageLabel=url=>url.protocol==='data:'?'embedded image':url.origin+url.pathname;
+
+ async function reminderMime(blob){
+   const declared=blob.type.split(';')[0].trim();
+   if(/^image\/[a-z0-9.+-]+$/i.test(declared))return declared;
+   const bytes=new Uint8Array(await blob.slice(0,512).arrayBuffer());
+   const header=String.fromCharCode(...bytes);
+   if(header.startsWith('\x89PNG\r\n\x1a\n'))return 'image/png';
+   if(header.startsWith('\xff\xd8\xff'))return 'image/jpeg';
+   if(/^GIF8[79]a/.test(header))return 'image/gif';
+   if(header.startsWith('RIFF')&&header.slice(8,12)==='WEBP')return 'image/webp';
+   if(header.slice(4,8)==='ftyp'&&/avif|avis/.test(header.slice(8)))return 'image/avif';
+   if(header.startsWith('BM'))return 'image/bmp';
+   if(header.startsWith('\x00\x00\x01\x00'))return 'image/x-icon';
+   if(/<svg[\s>]/i.test(header))return 'image/svg+xml';
+   throw Error('Response did not identify an image format.');
+ }
+
+ async function downloadReminder(value,signal){
+   const url=new URL(value);
+   if(url.username||url.password||!['https:','data:'].includes(url.protocol))throw Error('Unsupported image URL.');
+   // Same-origin requests use the signed-in session. Other HTTPS images require CORS.
+   const response=await fetch(url.href,{credentials:'same-origin',redirect:'error',cache:'no-cache',signal});
+   if(!response.ok)throw Error('HTTP '+response.status+'.');
+   if(Number(response.headers.get('content-length'))>8000000)throw Error('Image exceeds 8 MB.');
+   let blob=await response.blob();
+   if(blob.size>8000000)throw Error('Image exceeds 8 MB.');
+   const mime=await reminderMime(blob);
+   if(blob.type!==mime)blob=blob.slice(0,blob.size,mime);
+   let bitmap;
+   if(typeof createImageBitmap==='function')bitmap=await createImageBitmap(blob).catch(()=>null);
+   if(bitmap)bitmap.close();
+   else {
+     const objectUrl=URL.createObjectURL(blob);
+     try{
+       await new Promise((resolve,reject)=>{
+         const image=new Image();
+         image.onload=()=>image.naturalWidth&&image.naturalHeight?resolve():reject(Error('Image has no dimensions.'));
+         image.onerror=()=>reject(Error('Response could not be decoded as an image.'));
+         image.src=objectUrl;
+       });
+     }finally{URL.revokeObjectURL(objectUrl);}
    }
-   return {data:{images},discovery,coverage:{complete:true,pages:1,rows:images.length,method:'verified-png',checkedAt:new Date().toISOString()}};
+   const bytes=new Uint8Array(await blob.arrayBuffer());
+   let binary='';
+   for(let index=0;index<bytes.length;index+=16384)binary+=String.fromCharCode(...bytes.subarray(index,index+16384));
+   return {sourceUrl:url.protocol==='data:'?location.href:url.href,dataUrl:'data:'+blob.type+';base64,'+btoa(binary)};
+ }
+
+ async function reminders(){
+   const discovery=discover(),images=[],failures=[];
+   const sources=reminderImages();
+   if(!sources.length)failures.push('No images were found outside the SOLAR sidebar.');
+   const deadline=Date.now()+90000;
+   for(const {urls,alt} of sources){
+     const rejected=[];
+     let image;
+     for(const value of urls){
+       try{
+         const remaining=deadline-Date.now();
+         if(remaining<=0)throw Error('Collection timed out.');
+         image=await downloadReminder(value,timeoutSignal(Math.min(remaining,25000)));
+         break;
+       }catch(error){
+         let label='image source';
+         try{label=imageLabel(new URL(value));}catch{}
+         rejected.push(label+' ('+error.message+')');
+       }
+     }
+     if(image)images.push({...image,alt});
+     else failures.push(alt+': '+(rejected.join(', ')));
+   }
+   return {data:{images},discovery,coverage:{complete:failures.length===0,failures,pages:1,rows:images.length,method:'verified-images',checkedAt:new Date().toISOString()}};
  }
  globalThis.BetterSolarDOM={discover,extract,scan,navigate,submit,submitted,reminderImages,reminders};
 })();

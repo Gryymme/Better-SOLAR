@@ -65,7 +65,7 @@ function dashboard(){
  const previous=displayed&&latest&&displayed.id!==latest.id;
  const notice=previous?' · SHOWING PREVIOUS SCHEDULE. <button type="button" class="switch-latest" data-action="switch-latest">SWITCH TO LATEST</button>.':'';
  const label=displayed?esc(schedulePeriod(displayed).toUpperCase()):'LATEST ENROLLED SCHEDULE UNAVAILABLE';
- return `<div class="dashboard-grid"><section class="card" id="calendar">${calendarHTML()}</section><section class="card"><p class="eyebrow">${label}${notice}</p>${schedule(displayed?.data.courses||[],{source:'dashboard',record:displayed,footerNote:'No collected Schedule and Assessment record is marked ENROLLED.'})}</section></div>`;
+ return `<div class="dashboard-grid"><section class="card" id="calendar">${calendarHTML()}</section><section class="card"><p class="eyebrow">${label}${notice}</p>${schedule(displayed?.data.courses||[],{source:'dashboard',record:displayed,footerNote:'No collected data.'})}</section></div>`;
 }
 
 function focusSchedulePicker(){root.querySelector('[data-action="schedule-picker"]')?.focus({preventScroll:true});}

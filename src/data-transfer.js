@@ -1,5 +1,6 @@
 import {allRecords,getMeta,importRecordSnapshot} from './db.js';
 import {CATEGORIES} from './core.js';
+import {isReminderImage} from './reminder-images.js';
 import {parseICS} from './ics.js';
 export const TRANSFER_FORMAT='better-solar-academic-data',MAX_TRANSFER_BYTES=50*1024*1024;
 const fail=message=>{throw Error(message);};
@@ -15,10 +16,7 @@ function dataShape(category,data){
  if(category==='Curriculum'){if(!Array.isArray(data.groups))fail('Invalid curriculum.');for(const group of data.groups){if(!object(group)||typeof group.heading!=='string')fail('Invalid curriculum group.');rows(group.courses,'curriculum courses',fields);}}
  if(category==='Assessment'){map(data.summary,'assessment summary');rows(data.fees,'assessment fees',['label','value']);}
  if(category==='Account Balance Summary'){map(data.values,'balance values');rows(data.payments,'payments',['paid','or','date','mode']);if(typeof data.rawBalance!=='string')fail('Missing balance amount.');}
- if(category==='Enrollment Reminders'){
-  if(!Array.isArray(data.images)||data.images.length>1)fail('Invalid reminders images.');
-  for(const image of data.images){if(!object(image)||!/^data:image\/png;base64,iVBORw0KGgo[a-z0-9+/]*={0,2}$/i.test(image.dataUrl||'')||image.dataUrl.length>12000000)fail('Invalid reminders PNG.');let url;try{url=new URL(image.sourceUrl);}catch{fail('Invalid reminders source.');}if(url.origin!=='https://solar.feualabang.edu.ph'||!/^\/images\/OSES_\d+T\d{4}_ALAB\.png$/i.test(url.pathname))fail('Invalid reminders source.');}
- }
+ if(category==='Enrollment Reminders'&&(!Array.isArray(data.images)||!data.images.every(isReminderImage)))fail('Invalid reminders images.');
 }
 function safeJSON(_key,value){if(['__proto__','prototype','constructor'].includes(_key))fail('Unsafe property in transfer file.');return value;}
 export function validateTransfer(input){
